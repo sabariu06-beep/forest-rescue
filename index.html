@@ -207,6 +207,8 @@
     let pebbles = [];
     let steppingStones = [];
     let lanterns = [];
+    let fireZones = [];
+    let smokeParticles = [];
     let butterflies = [];
     let motes = [];
     let signpost = { x: 0, y: 0 };
@@ -471,6 +473,142 @@
       return Math.max(54, Math.min(92, Math.min(width, height) * 0.11));
     }
 
+    function drawFireZone(fire, t) {
+      const { x, y, r, phase } = fire;
+      const flicker = 0.9 + Math.sin(t * 9 + phase) * 0.1 + Math.sin(t * 17 + phase * 1.7) * 0.05;
+
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Warm radial ground light
+      const glowRadius = r * (timeOfDay === 'dusk' ? 4.2 : timeOfDay === 'golden' ? 3.2 : 2.5) * flicker;
+      const glowAlpha = timeOfDay === 'dusk' ? 0.42 : timeOfDay === 'golden' ? 0.28 : 0.18;
+      const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, glowRadius);
+      glow.addColorStop(0, `rgba(255, 130, 30, ${glowAlpha})`);
+      glow.addColorStop(0.5, `rgba(255, 90, 15, ${glowAlpha * 0.45})`);
+      glow.addColorStop(1, 'rgba(255, 70, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Charred scorch patch on the forest floor
+      ctx.fillStyle = 'rgba(28, 22, 18, 0.78)';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, r * 1.2, r * 0.68, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(65, 35, 18, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(0, 2, r * 0.85, r * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crossed burning twigs/logs
+      ctx.strokeStyle = '#3b2416';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.65, 6);
+      ctx.lineTo(r * 0.65, -2);
+      ctx.moveTo(-r * 0.55, -2);
+      ctx.lineTo(r * 0.6, 7);
+      ctx.stroke();
+
+      // Layered animated flame tongues
+      for (const f of fire.tongues) {
+        const sway = Math.sin(t * f.speed + f.phase) * 4.5;
+        const h = f.h * (0.86 + Math.sin(t * (f.speed * 1.2) + f.phase) * 0.18);
+        const fx = f.ox;
+        const fy = 2 + f.oy;
+
+        // Outer red-orange flame
+        ctx.fillStyle = 'rgba(235, 68, 22, 0.92)';
+        ctx.beginPath();
+        ctx.moveTo(fx - f.w, fy);
+        ctx.quadraticCurveTo(fx - f.w * 0.5, fy - h * 0.55, fx + sway, fy - h);
+        ctx.quadraticCurveTo(fx + f.w * 0.5, fy - h * 0.55, fx + f.w, fy);
+        ctx.closePath();
+        ctx.fill();
+
+        // Mid bright orange flame
+        ctx.fillStyle = 'rgba(255, 152, 28, 0.94)';
+        ctx.beginPath();
+        ctx.moveTo(fx - f.w * 0.68, fy);
+        ctx.quadraticCurveTo(fx - f.w * 0.3, fy - h * 0.45, fx + sway * 0.8, fy - h * 0.76);
+        ctx.quadraticCurveTo(fx + f.w * 0.3, fy - h * 0.45, fx + f.w * 0.68, fy);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner yellow-white core
+        ctx.fillStyle = 'rgba(255, 240, 140, 0.95)';
+        ctx.beginPath();
+        ctx.moveTo(fx - f.w * 0.36, fy);
+        ctx.quadraticCurveTo(fx, fy - h * 0.32, fx + sway * 0.5, fy - h * 0.48);
+        ctx.quadraticCurveTo(fx, fy - h * 0.32, fx + f.w * 0.36, fy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function updateAndDrawSmoke(dt) {
+      // Spawn new smoke puffs & ember sparks from each fire zone
+      for (const fire of fireZones) {
+        if (Math.random() < dt * 7.5) {
+          smokeParticles.push({
+            type: 'smoke',
+            x: fire.x + (Math.random() - 0.5) * fire.r * 0.9,
+            y: fire.y - fire.r * 0.7,
+            vx: 8 + Math.random() * 14,
+            vy: -(24 + Math.random() * 18),
+            r: 5 + Math.random() * 5,
+            life: 0,
+            maxLife: 1.8 + Math.random() * 1.4
+          });
+        }
+        if (Math.random() < dt * 6) {
+          smokeParticles.push({
+            type: 'spark',
+            x: fire.x + (Math.random() - 0.5) * fire.r * 0.8,
+            y: fire.y - fire.r * 0.3,
+            vx: (Math.random() - 0.35) * 26,
+            vy: -(38 + Math.random() * 34),
+            r: 1.5 + Math.random() * 1.8,
+            life: 0,
+            maxLife: 0.7 + Math.random() * 0.55
+          });
+        }
+      }
+
+      for (let i = smokeParticles.length - 1; i >= 0; i--) {
+        const p = smokeParticles[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          smokeParticles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const progress = p.life / p.maxLife;
+
+        if (p.type === 'smoke') {
+          p.r += dt * 11;
+          const alpha = (1 - progress) * (timeOfDay === 'dusk' ? 0.38 : 0.30);
+          ctx.fillStyle = `rgba(92, 92, 96, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const alpha = (1 - progress) * 0.95;
+          ctx.fillStyle = `rgba(255, ${Math.floor(210 - progress * 110)}, 60, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r * (1 - progress * 0.4), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
     function generateScene() {
       const rng = mulberry32(currentSeed);
       buildPath();
@@ -485,6 +623,8 @@
       pebbles = [];
       steppingStones = [];
       lanterns = [];
+      fireZones = [];
+      smokeParticles = [];
       butterflies = [];
       motes = [];
 
@@ -584,6 +724,35 @@
           moss: rng() > 0.35,
           seed: rng()
         });
+      }
+
+      // Small fire zones in the forest (clear of the pathway center & signpost)
+      const fireTarget = Math.max(4, Math.min(7, Math.floor((width * height) / 160000) + 3));
+      attempts = 0;
+      while (fireZones.length < fireTarget && attempts < 600) {
+        attempts++;
+        const x = 60 + rng() * (width - 120);
+        const y = 70 + rng() * (height - 140);
+        const r = 18 + rng() * 10;
+        const { dist } = distanceToPath(x, y);
+        if (dist < pathW * 0.85 + r || dist > Math.min(width, height) * 0.42) continue;
+        if (Math.hypot(x - signpost.x, y - signpost.y) < 75) continue;
+        if (fireZones.some(f => Math.hypot(f.x - x, f.y - y) < 120)) continue;
+        if (rocks.some(rk => Math.hypot(rk.x - x, rk.y - y) < rk.r + r + 14)) continue;
+
+        const tongues = [];
+        const tongueCount = 4 + Math.floor(rng() * 2);
+        for (let i = 0; i < tongueCount; i++) {
+          tongues.push({
+            ox: (rng() - 0.5) * r * 1.15,
+            oy: (rng() - 0.5) * 6,
+            w: 6 + rng() * 5,
+            h: 22 + rng() * 18,
+            speed: 6 + rng() * 5,
+            phase: rng() * Math.PI * 2
+          });
+        }
+        fireZones.push({ x, y, r, phase: rng() * Math.PI * 2, tongues });
       }
 
       // Trees (never block the rescue pathway)
@@ -1160,6 +1329,7 @@
       const drawables = [];
       for (const r of rocks) drawables.push({ y: r.y, fn: () => drawRock(r, theme) });
       for (const l of lanterns) drawables.push({ y: l.y, fn: () => drawLantern(l, theme, t) });
+      for (const f of fireZones) drawables.push({ y: f.y, fn: () => drawFireZone(f, t) });
       drawables.push({ y: signpost.y, fn: () => drawSignpost(theme) });
       drawables.push({ y: player.y, fn: () => drawPlayer(theme, t) });
       for (const tr of trees) {
@@ -1171,6 +1341,7 @@
       drawables.sort((a, b) => a.y - b.y);
       for (const d of drawables) d.fn();
 
+      updateAndDrawSmoke(dt);
       drawButterflies(t, dt);
       drawSunbeams(theme);
 
