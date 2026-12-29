@@ -132,6 +132,10 @@
     <button id="btn-play-again" type="button" style="appearance:none; border:none; background:#4e8c4a; color:#fff; font-size:13px; font-weight:600; padding:10px 22px; border-radius:999px; cursor:pointer; box-shadow:0 4px 14px rgba(78,140,74,0.45);">Play Again</button>
   </div>
 
+  <div id="fire-warning" style="display:none; position:fixed; top:18px; left:50%; transform:translateX(-50%); background:rgba(165,28,28,0.88); backdrop-filter:blur(8px); border:1px solid rgba(255,190,150,0.65); border-radius:999px; padding:8px 20px; color:#fff5f0; font-size:13px; font-weight:700; letter-spacing:0.03em; box-shadow:0 8px 24px rgba(180,20,20,0.45); z-index:15; pointer-events:none;">
+    &#9888; DANGER: Fire Zone! Step Back
+  </div>
+
   <div class="controls" aria-label="Environment controls">
     <button id="btn-day" class="active" type="button">Morning</button>
     <button id="btn-golden" type="button">Golden Hour</button>
@@ -225,6 +229,7 @@
     let fallingBranches = [];
     let branchSpawnTimer = 0;
     let bumpFlash = 0;
+    let inFireDanger = false;
     let survivors = [];
     let rescueEffects = [];
     let safeZone = { x: 0, y: 0, r: 58 };
@@ -965,6 +970,35 @@
         timer: 1.0,
         alpha: 1
       });
+    }
+
+    function checkFireCollision() {
+      inFireDanger = false;
+      for (const fire of fireZones) {
+        const dx = player.x - fire.x;
+        const dy = player.y - fire.y;
+        const d = Math.hypot(dx, dy);
+
+        // Warning zone around the fire
+        if (d < fire.r + 34) {
+          inFireDanger = true;
+        }
+
+        // Core flame collision: push player back gently
+        if (d < fire.r + 10) {
+          const push = (fire.r + 10 - d) + 3;
+          const nx = d > 0.01 ? dx / d : 0;
+          const ny = d > 0.01 ? dy / d : -1;
+          player.x += nx * push;
+          player.y += ny * push;
+          bumpFlash = Math.max(bumpFlash, 0.55);
+        }
+      }
+
+      const warnEl = document.getElementById('fire-warning');
+      if (warnEl) {
+        warnEl.style.display = inFireDanger ? 'block' : 'none';
+      }
     }
 
     function updateObstacles(dt) {
@@ -1993,6 +2027,7 @@
 
       updatePlayer(dt);
       updateFireSpread(dt);
+      checkFireCollision();
       updateObstacles(dt);
 
       drawGround(theme);
@@ -2033,6 +2068,12 @@
       }
 
       drawMotes(theme, t, dt);
+
+      if (inFireDanger) {
+        const pulse = 0.14 + 0.08 * Math.sin(t * 10);
+        ctx.fillStyle = `rgba(220, 38, 38, ${pulse})`;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       if (bumpFlash > 0) {
         ctx.fillStyle = `rgba(255, 110, 64, ${bumpFlash * 0.22})`;
