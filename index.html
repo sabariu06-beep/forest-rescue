@@ -123,7 +123,14 @@
     <div class="badge" id="mission-badge" style="display:flex; flex-direction:column; gap:2px;">
       <span style="font-size:13px; font-weight:600; color:#9ce889;">Level 1 — Safe: <span id="rescue-count">0</span> / 3</span>
       <span style="font-size:11px; color:#ffe082;">Following: <span id="follow-count">0</span></span>
+      <span id="timer-display" style="font-size:13px; font-weight:700; color:#ffffff; margin-top:2px;">Time: 60s</span>
     </div>
+  </div>
+
+  <div id="gameover-banner" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(38,16,16,0.93); backdrop-filter:blur(12px); border:1px solid rgba(255,150,140,0.45); border-radius:18px; padding:26px 34px; text-align:center; color:#ffecea; box-shadow:0 18px 48px rgba(0,0,0,0.52); z-index:20;">
+    <h2 style="font-size:22px; margin-bottom:6px; color:#ff8787;">Time's Up!</h2>
+    <p style="font-size:13px; color:#f3cbc8; margin-bottom:18px;">The fire spread too far before everyone reached safety.</p>
+    <button id="btn-try-again" type="button" style="appearance:none; border:none; background:#c92a2a; color:#fff; font-size:13px; font-weight:600; padding:10px 22px; border-radius:999px; cursor:pointer; box-shadow:0 4px 14px rgba(201,42,42,0.45);">Try Again</button>
   </div>
 
   <div id="win-banner" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(16,32,22,0.92); backdrop-filter:blur(12px); border:1px solid rgba(167,224,152,0.45); border-radius:18px; padding:26px 34px; text-align:center; color:#edf7e8; box-shadow:0 18px 48px rgba(0,0,0,0.48); z-index:20;">
@@ -233,6 +240,9 @@
     let survivors = [];
     let rescueEffects = [];
     let safeZone = { x: 0, y: 0, r: 58 };
+    let timeRemaining = 60;
+    let gameWon = false;
+    let gameOver = false;
     let butterflies = [];
     let motes = [];
     let signpost = { x: 0, y: 0 };
@@ -813,6 +823,7 @@
       document.getElementById('follow-count').textContent = String(followingList.filter(s => s.state === 'following').length);
 
       if (safeTotal === survivors.length && survivors.length > 0) {
+        gameWon = true;
         document.getElementById('win-banner').style.display = 'block';
       }
 
@@ -1244,6 +1255,15 @@
       document.getElementById('rescue-count').textContent = '0';
       document.getElementById('follow-count').textContent = '0';
       document.getElementById('win-banner').style.display = 'none';
+      document.getElementById('gameover-banner').style.display = 'none';
+      timeRemaining = 60;
+      gameWon = false;
+      gameOver = false;
+      const timerEl = document.getElementById('timer-display');
+      if (timerEl) {
+        timerEl.textContent = 'Time: 60s';
+        timerEl.style.color = '#ffffff';
+      }
       motes = [];
 
       // Organic ground moss patches
@@ -2025,10 +2045,24 @@
       const t = now / 1000;
       const theme = themes[timeOfDay];
 
-      updatePlayer(dt);
-      updateFireSpread(dt);
-      checkFireCollision();
-      updateObstacles(dt);
+      if (!gameWon && !gameOver) {
+        updatePlayer(dt);
+        updateFireSpread(dt);
+        checkFireCollision();
+        updateObstacles(dt);
+
+        timeRemaining = Math.max(0, timeRemaining - dt);
+        const timerEl = document.getElementById('timer-display');
+        if (timerEl) {
+          const secs = Math.ceil(timeRemaining);
+          timerEl.textContent = `Time: ${secs}s`;
+          timerEl.style.color = secs <= 10 ? '#ff6b6b' : secs <= 20 ? '#ffd43b' : '#ffffff';
+        }
+        if (timeRemaining <= 0) {
+          gameOver = true;
+          document.getElementById('gameover-banner').style.display = 'block';
+        }
+      }
 
       drawGround(theme);
       drawPath(theme);
@@ -2104,6 +2138,11 @@
       generateScene();
     });
     document.getElementById('btn-play-again').addEventListener('click', () => {
+      currentSeed = Math.floor(Math.random() * 1000000);
+      player.initialized = false;
+      generateScene();
+    });
+    document.getElementById('btn-try-again').addEventListener('click', () => {
       currentSeed = Math.floor(Math.random() * 1000000);
       player.initialized = false;
       generateScene();
