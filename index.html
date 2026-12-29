@@ -220,6 +220,11 @@
     let fireZones = [];
     let fireSpreadTimer = 0;
     let smokeParticles = [];
+    let movingLogs = [];
+    let rollingRocks = [];
+    let fallingBranches = [];
+    let branchSpawnTimer = 0;
+    let bumpFlash = 0;
     let survivors = [];
     let rescueEffects = [];
     let safeZone = { x: 0, y: 0, r: 58 };
@@ -940,6 +945,243 @@
       ctx.restore();
     }
 
+    function spawnFallingBranch() {
+      if (pathPoints.length < 24) return;
+      const idx = 16 + Math.floor(Math.random() * (pathPoints.length - 36));
+      const pt = pathPoints[idx];
+      const pathW = getPathWidth();
+      const tx = pt.x + (Math.random() - 0.5) * pathW * 0.6;
+      const ty = pt.y + (Math.random() - 0.5) * pathW * 0.6;
+      if (Math.hypot(tx - safeZone.x, ty - safeZone.y) < safeZone.r + 50) return;
+
+      fallingBranches.push({
+        x: tx,
+        targetY: ty,
+        y: ty - 220,
+        vy: 0,
+        angle: (Math.random() - 0.5) * 0.8,
+        len: 44 + Math.random() * 18,
+        state: 'warning', // 'warning' | 'falling' | 'landed'
+        timer: 1.0,
+        alpha: 1
+      });
+    }
+
+    function updateObstacles(dt) {
+      if (bumpFlash > 0) bumpFlash = Math.max(0, bumpFlash - dt * 3.5);
+
+      // Update moving logs sweeping back and forth across the pathway
+      for (const log of movingLogs) {
+        log.phase += dt * log.speed;
+        const offset = Math.sin(log.phase) * log.range;
+        log.x = log.cx + log.nx * offset;
+        log.y = log.cy + log.ny * offset;
+
+        const dx = player.x - log.x;
+        const dy = player.y - log.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 34) {
+          const push = (34 - d) + 2;
+          const nx = d > 0.01 ? dx / d : 0;
+          const ny = d > 0.01 ? dy / d : -1;
+          player.x += nx * push;
+          player.y += ny * push;
+          bumpFlash = 0.35;
+        }
+      }
+
+      // Update rolling rocks crossing the rescue pathway
+      for (const rr of rollingRocks) {
+        rr.t += dt * rr.speed;
+        if (rr.t > 1) {
+          rr.t = 0;
+        }
+        const span = rr.range * 2;
+        const pos = -rr.range + rr.t * span;
+        rr.x = rr.cx + rr.nx * pos;
+        rr.y = rr.cy + rr.ny * pos;
+        rr.rot += dt * rr.speed * 14;
+
+        const dx = player.x - rr.x;
+        const dy = player.y - rr.y;
+        const d = Math.hypot(dx, dy);
+        if (d < rr.r + 14) {
+          const push = (rr.r + 14 - d) + 2;
+          const nx = d > 0.01 ? dx / d : 0;
+          const ny = d > 0.01 ? dy / d : -1;
+          player.x += nx * push;
+          player.y += ny * push;
+          bumpFlash = 0.4;
+        }
+      }
+
+      // Spawn & update falling branches on the pathway
+      branchSpawnTimer += dt;
+      if (branchSpawnTimer >= 4.2 && fallingBranches.length < 3) {
+        branchSpawnTimer = 0;
+        spawnFallingBranch();
+      }
+
+      for (let i = fallingBranches.length - 1; i >= 0; i--) {
+        const b = fallingBranches[i];
+        if (b.state === 'warning') {
+          b.timer -= dt;
+          if (b.timer <= 0) b.state = 'falling';
+        } else if (b.state === 'falling') {
+          b.vy += 680 * dt;
+          b.y += b.vy * dt;
+          if (b.y >= b.targetY) {
+            b.y = b.targetY;
+            b.state = 'landed';
+            b.timer = 3.2;
+          }
+        } else {
+          b.timer -= dt;
+          if (b.timer < 0.8) b.alpha = Math.max(0, b.timer / 0.8);
+          // Block player while branch lies on the path
+          if (b.timer > 0.4) {
+            const dx = player.x - b.x;
+            const dy = player.y - b.y;
+            const d = Math.hypot(dx, dy);
+            if (d < 24) {
+              const push = (24 - d) + 2;
+              const nx = d > 0.01 ? dx / d : 0;
+              const ny = d > 0.01 ? dy / d : 1;
+              player.x += nx * push;
+              player.y += ny * push;
+              bumpFlash = 0.28;
+            }
+          }
+          if (b.timer <= 0) {
+            fallingBranches.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    function drawMovingLog(log, theme) {
+      ctx.save();
+      ctx.translate(log.x, log.y);
+      ctx.rotate(log.angle);
+
+      // Shadow
+      ctx.fillStyle = `rgba(10, 24, 12, ${theme.shadowAlpha + 0.08})`;
+      ctx.beginPath();
+      ctx.roundRect(-log.len / 2 + 4, -5, log.len, 20, 9);
+      ctx.fill();
+
+      // Log bark body
+      ctx.fillStyle = '#6b4226';
+      ctx.beginPath();
+      ctx.roundRect(-log.len / 2, -9, log.len, 18, 8);
+      ctx.fill();
+
+      // Bark highlights & grain
+      ctx.strokeStyle = '#8b5a34';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-log.len * 0.32, -3);
+      ctx.lineTo(log.len * 0.28, -3);
+      ctx.moveTo(-log.len * 0.2, 4);
+      ctx.lineTo(log.len * 0.36, 4);
+      ctx.stroke();
+
+      // Cut wooden ring end
+      ctx.fillStyle = '#c89e6c';
+      ctx.beginPath();
+      ctx.ellipse(log.len / 2 - 2, 0, 4.5, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#7a4d2c';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(log.len / 2 - 2, 0, 2, 4.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawRollingRock(rr, theme) {
+      ctx.save();
+      ctx.translate(rr.x, rr.y);
+
+      // Contact shadow
+      ctx.fillStyle = `rgba(10, 24, 12, ${theme.shadowAlpha + 0.08})`;
+      ctx.beginPath();
+      ctx.ellipse(3, rr.r * 0.6, rr.r * 1.05, rr.r * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(rr.rot);
+      ctx.fillStyle = '#5c6966';
+      ctx.beginPath();
+      ctx.arc(0, 0, rr.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Facets so rolling rotation is clearly visible
+      ctx.fillStyle = '#7b8a85';
+      ctx.beginPath();
+      ctx.arc(-rr.r * 0.22, -rr.r * 0.22, rr.r * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#485452';
+      ctx.beginPath();
+      ctx.arc(rr.r * 0.34, rr.r * 0.2, rr.r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawFallingBranch(b) {
+      ctx.save();
+      ctx.globalAlpha = b.alpha;
+
+      // Ground target warning shadow
+      if (b.state !== 'landed') {
+        const pulse = b.state === 'warning' ? (0.5 + 0.5 * Math.sin(performance.now() * 0.015)) : 1;
+        ctx.fillStyle = b.state === 'warning'
+          ? `rgba(255, 95, 60, ${0.22 + 0.16 * pulse})`
+          : 'rgba(10, 24, 12, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(b.x, b.targetY + 2, b.len * 0.55, 11, b.angle, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (b.state === 'falling' || b.state === 'landed') {
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.angle);
+
+        // Shadow when landed
+        if (b.state === 'landed') {
+          ctx.fillStyle = 'rgba(10, 24, 12, 0.25)';
+          ctx.beginPath();
+          ctx.roundRect(-b.len / 2 + 2, -2, b.len, 9, 4);
+          ctx.fill();
+        }
+
+        // Main branch
+        ctx.strokeStyle = '#5a3820';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-b.len / 2, 0);
+        ctx.lineTo(b.len / 2, 0);
+        ctx.stroke();
+
+        // Side twig + tiny green leaves
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(4, 0);
+        ctx.lineTo(14, -10);
+        ctx.stroke();
+
+        ctx.fillStyle = '#4da350';
+        ctx.beginPath();
+        ctx.ellipse(16, -12, 6, 3.2, -0.4, 0, Math.PI * 2);
+        ctx.ellipse(11, -8, 5, 2.8, 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
     function generateScene() {
       const rng = mulberry32(currentSeed);
       buildPath();
@@ -957,6 +1199,11 @@
       fireZones = [];
       fireSpreadTimer = 0;
       smokeParticles = [];
+      movingLogs = [];
+      rollingRocks = [];
+      fallingBranches = [];
+      branchSpawnTimer = 1.5;
+      bumpFlash = 0;
       survivors = [];
       rescueEffects = [];
       butterflies = [];
@@ -1047,6 +1294,59 @@
         y: Math.max(95, safePt.y),
         r: 58
       };
+
+      // Moving logs sliding back and forth across sections of the rescue pathway
+      const logIndices = [34, 78];
+      for (let i = 0; i < logIndices.length; i++) {
+        const idx = logIndices[i];
+        if (idx >= pathPoints.length - 18) continue;
+        const pt = pathPoints[idx];
+        const next = pathPoints[idx + 1];
+        const dx = next.x - pt.x;
+        const dy = next.y - pt.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        movingLogs.push({
+          cx: pt.x,
+          cy: pt.y,
+          x: pt.x,
+          y: pt.y,
+          nx,
+          ny,
+          angle: Math.atan2(dy, dx),
+          len: 54,
+          range: pathW * 0.62,
+          speed: 1.05 + i * 0.35,
+          phase: i * 1.9
+        });
+      }
+
+      // Rolling rocks crossing the rescue pathway
+      const rockIndices = [56];
+      for (const idx of rockIndices) {
+        if (idx >= pathPoints.length - 18) continue;
+        const pt = pathPoints[idx];
+        const next = pathPoints[idx + 1];
+        const dx = next.x - pt.x;
+        const dy = next.y - pt.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        rollingRocks.push({
+          cx: pt.x,
+          cy: pt.y,
+          x: pt.x,
+          y: pt.y,
+          nx,
+          ny,
+          r: 17,
+          range: pathW * 1.15,
+          t: 0,
+          speed: 0.24,
+          rot: 0
+        });
+      }
 
       // Rocks framing the path and scattered in clearings
       const rockCount = Math.floor((width * height) / 38000) + 12;
@@ -1693,6 +1993,7 @@
 
       updatePlayer(dt);
       updateFireSpread(dt);
+      updateObstacles(dt);
 
       drawGround(theme);
       drawPath(theme);
@@ -1705,6 +2006,9 @@
       const drawables = [];
       for (const r of rocks) drawables.push({ y: r.y, fn: () => drawRock(r, theme) });
       for (const l of lanterns) drawables.push({ y: l.y, fn: () => drawLantern(l, theme, t) });
+      for (const log of movingLogs) drawables.push({ y: log.y, fn: () => drawMovingLog(log, theme) });
+      for (const rr of rollingRocks) drawables.push({ y: rr.y, fn: () => drawRollingRock(rr, theme) });
+      for (const b of fallingBranches) drawables.push({ y: b.targetY, fn: () => drawFallingBranch(b) });
       for (const f of fireZones) drawables.push({ y: f.y, fn: () => drawFireZone(f, t) });
       for (const s of survivors) drawables.push({ y: s.y, fn: () => drawSurvivor(s, theme, t) });
       drawables.push({ y: signpost.y, fn: () => drawSignpost(theme) });
@@ -1729,6 +2033,11 @@
       }
 
       drawMotes(theme, t, dt);
+
+      if (bumpFlash > 0) {
+        ctx.fillStyle = `rgba(255, 110, 64, ${bumpFlash * 0.22})`;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       requestAnimationFrame(render);
     }
