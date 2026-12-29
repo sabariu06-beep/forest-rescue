@@ -218,6 +218,7 @@
     let steppingStones = [];
     let lanterns = [];
     let fireZones = [];
+    let fireSpreadTimer = 0;
     let smokeParticles = [];
     let survivors = [];
     let rescueEffects = [];
@@ -565,6 +566,68 @@
       ctx.restore();
     }
 
+    function updateFireSpread(dt) {
+      const pathW = getPathWidth();
+      // Slowly expand existing fire zones up to their max radius
+      for (const fire of fireZones) {
+        if (fire.r < fire.maxR) {
+          fire.r = Math.min(fire.maxR, fire.r + dt * 1.15);
+          // Add extra flame tongues as a fire grows larger
+          const desiredTongues = Math.min(8, Math.floor(fire.r / 7) + 2);
+          while (fire.tongues.length < desiredTongues) {
+            fire.tongues.push({
+              ox: (Math.random() - 0.5) * fire.r * 1.15,
+              oy: (Math.random() - 0.5) * 6,
+              w: 6 + Math.random() * 5,
+              h: 22 + Math.random() * 18,
+              speed: 6 + Math.random() * 5,
+              phase: Math.random() * Math.PI * 2
+            });
+          }
+        }
+      }
+
+      // Periodically spread a new small fire into a nearby forest area
+      fireSpreadTimer += dt;
+      if (fireSpreadTimer >= 7.5 && fireZones.length < 12 && fireZones.length > 0) {
+        fireSpreadTimer = 0;
+        const source = fireZones[Math.floor(Math.random() * fireZones.length)];
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const angle = Math.random() * Math.PI * 2;
+          const dist = source.r + 36 + Math.random() * 44;
+          const nx = source.x + Math.cos(angle) * dist;
+          const ny = source.y + Math.sin(angle) * dist;
+          if (nx < 55 || nx > width - 55 || ny < 65 || ny > height - 65) continue;
+          // Keep the Safe Rescue Zone and main pathway center protected
+          if (Math.hypot(nx - safeZone.x, ny - safeZone.y) < safeZone.r + 60) continue;
+          if (distanceToPath(nx, ny).dist < pathW * 0.78) continue;
+          if (fireZones.some(f => Math.hypot(f.x - nx, f.y - ny) < f.r + 28)) continue;
+
+          const startR = 13 + Math.random() * 5;
+          const tongues = [];
+          for (let i = 0; i < 3; i++) {
+            tongues.push({
+              ox: (Math.random() - 0.5) * startR * 1.1,
+              oy: (Math.random() - 0.5) * 5,
+              w: 5.5 + Math.random() * 4,
+              h: 18 + Math.random() * 12,
+              speed: 6 + Math.random() * 5,
+              phase: Math.random() * Math.PI * 2
+            });
+          }
+          fireZones.push({
+            x: nx,
+            y: ny,
+            r: startR,
+            maxR: 34 + Math.random() * 14,
+            phase: Math.random() * Math.PI * 2,
+            tongues
+          });
+          break;
+        }
+      }
+    }
+
     function updateAndDrawSmoke(dt) {
       // Spawn new smoke puffs & ember sparks from each fire zone
       for (const fire of fireZones) {
@@ -892,6 +955,7 @@
       steppingStones = [];
       lanterns = [];
       fireZones = [];
+      fireSpreadTimer = 0;
       smokeParticles = [];
       survivors = [];
       rescueEffects = [];
@@ -1033,7 +1097,7 @@
             phase: rng() * Math.PI * 2
           });
         }
-        fireZones.push({ x, y, r, phase: rng() * Math.PI * 2, tongues });
+        fireZones.push({ x, y, r, maxR: r + 20 + rng() * 12, phase: rng() * Math.PI * 2, tongues });
       }
 
       // Three stranded people in the forest who need to be rescued
@@ -1628,6 +1692,7 @@
       const theme = themes[timeOfDay];
 
       updatePlayer(dt);
+      updateFireSpread(dt);
 
       drawGround(theme);
       drawPath(theme);
