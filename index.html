@@ -243,6 +243,7 @@
     let timeRemaining = 90;
     let gameWon = false;
     let gameOver = false;
+    let bridges = [];
     let butterflies = [];
     let motes = [];
     let signpost = { x: 0, y: 0 };
@@ -701,6 +702,159 @@
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r * (1 - progress * 0.4), 0, Math.PI * 2);
           ctx.fill();
+        }
+      }
+    }
+
+    function getRiverX(y) {
+      return width * 0.49 + Math.sin(y * 0.0085 + 0.6) * Math.min(48, width * 0.045);
+    }
+
+    const RIVER_HALF_W = 28;
+
+    function buildBridges() {
+      const fracs = [
+        { yf: 0.22, blocked: false },
+        { yf: 0.52, blocked: true },
+        { yf: 0.80, blocked: false }
+      ];
+      bridges = fracs.map(b => {
+        const y = height * b.yf;
+        return {
+          x: getRiverX(y),
+          y,
+          w: RIVER_HALF_W * 2 + 26,
+          h: 48,
+          blocked: b.blocked
+        };
+      });
+    }
+
+    function drawRiver(t) {
+      const steps = 36;
+      const traceRiver = () => {
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const y = (i / steps) * (height + 40) - 20;
+          const x = getRiverX(y);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+      };
+
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Sandy riverbank edge
+      traceRiver();
+      ctx.lineWidth = RIVER_HALF_W * 2 + 18;
+      ctx.strokeStyle = timeOfDay === 'dusk' ? '#3f4536' : '#a8966e';
+      ctx.stroke();
+
+      // Outer shallow water
+      traceRiver();
+      ctx.lineWidth = RIVER_HALF_W * 2 + 2;
+      ctx.strokeStyle = timeOfDay === 'dusk' ? '#1c4d66' : '#3a9ec2';
+      ctx.stroke();
+
+      // Deep inner current
+      traceRiver();
+      ctx.lineWidth = RIVER_HALF_W * 1.25;
+      ctx.strokeStyle = timeOfDay === 'dusk' ? '#14384c' : '#267da3';
+      ctx.stroke();
+
+      // Animated flowing water ripples
+      ctx.strokeStyle = timeOfDay === 'dusk'
+        ? 'rgba(170, 225, 255, 0.28)'
+        : 'rgba(230, 250, 255, 0.52)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 14; i++) {
+        const y = ((i * 78 + t * 42) % (height + 60)) - 30;
+        const x = getRiverX(y) + ((i % 3) - 1) * 12;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.sin(y * 0.02) * 3, y + 18);
+        ctx.stroke();
+      }
+    }
+
+    function drawBridges(theme) {
+      for (const b of bridges) {
+        ctx.save();
+        ctx.translate(b.x, b.y);
+
+        // Shadow on water
+        ctx.fillStyle = 'rgba(10, 26, 38, 0.34)';
+        ctx.fillRect(-b.w / 2 + 4, -b.h / 2 + 6, b.w, b.h);
+
+        // Wooden planks
+        ctx.fillStyle = '#8b5e36';
+        ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+
+        ctx.strokeStyle = '#5c3c22';
+        ctx.lineWidth = 1.6;
+        const plankCount = 9;
+        for (let i = 1; i < plankCount; i++) {
+          const px = -b.w / 2 + (i / plankCount) * b.w;
+          ctx.beginPath();
+          ctx.moveTo(px, -b.h / 2);
+          ctx.lineTo(px, b.h / 2);
+          ctx.stroke();
+        }
+
+        // Top & bottom wooden railings
+        ctx.fillStyle = '#5c3c22';
+        ctx.fillRect(-b.w / 2, -b.h / 2 - 3, b.w, 6);
+        ctx.fillRect(-b.w / 2, b.h / 2 - 3, b.w, 6);
+
+        // Corner posts
+        const posts = [
+          [-b.w / 2 + 4, -b.h / 2], [b.w / 2 - 4, -b.h / 2],
+          [-b.w / 2 + 4, b.h / 2], [b.w / 2 - 4, b.h / 2]
+        ];
+        ctx.fillStyle = '#3f2816';
+        for (const [px, py] of posts) {
+          ctx.beginPath();
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Blocked bridge barrier (fallen logs + red warning badge)
+        if (b.blocked) {
+          ctx.strokeStyle = '#4f2f18';
+          ctx.lineWidth = 9;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-14, -b.h / 2 + 4);
+          ctx.lineTo(14, b.h / 2 - 4);
+          ctx.moveTo(14, -b.h / 2 + 4);
+          ctx.lineTo(-14, b.h / 2 - 4);
+          ctx.stroke();
+
+          ctx.fillStyle = '#c92a2a';
+          ctx.beginPath();
+          ctx.roundRect(-24, -10, 48, 20, 6);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('BLOCKED', 0, 3);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    function enforceRiverCollision() {
+      const rx = getRiverX(player.y);
+      const distX = Math.abs(player.x - rx);
+      if (distX < RIVER_HALF_W + 6) {
+        const onOpenBridge = bridges.some(
+          b => !b.blocked && Math.abs(player.y - b.y) < b.h * 0.52
+        );
+        if (!onOpenBridge) {
+          const side = player.x < rx ? -1 : 1;
+          player.x = rx + side * (RIVER_HALF_W + 7);
         }
       }
     }
@@ -1230,6 +1384,7 @@
     function generateScene() {
       const rng = mulberry32(currentSeed);
       buildPath();
+      buildBridges();
 
       const pathW = getPathWidth();
       trees = [];
@@ -2072,6 +2227,7 @@
 
       if (!gameWon && !gameOver) {
         updatePlayer(dt);
+        enforceRiverCollision();
         updateFireSpread(dt);
         checkFireCollision();
         updateObstacles(dt);
@@ -2090,7 +2246,9 @@
       }
 
       drawGround(theme);
+      drawRiver(t);
       drawPath(theme);
+      drawBridges(theme);
       drawSafeZone(t);
       drawFerns(t);
       drawGrass(t);
