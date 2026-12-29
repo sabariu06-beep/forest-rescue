@@ -124,6 +124,14 @@
       <span style="font-size:13px; font-weight:600; color:#9ce889;">Level 1 — Safe: <span id="rescue-count">0</span> / 6</span>
       <span style="font-size:11px; color:#ffe082;">Following: <span id="follow-count">0</span></span>
       <span id="timer-display" style="font-size:13px; font-weight:700; color:#ffffff; margin-top:2px;">Time: 90s</span>
+      <div style="margin-top:4px; display:flex; align-items:center; gap:6px;">
+        <span style="font-size:11px; font-weight:600; color:#74c0fc;">Water</span>
+        <div style="flex:1; height:7px; background:rgba(255,255,255,0.18); border-radius:99px; overflow:hidden; min-width:86px;">
+          <div id="water-bar" style="height:100%; width:100%; background:linear-gradient(90deg, #339af0, #74c0fc); border-radius:99px; transition:width 0.08s linear;"></div>
+        </div>
+        <span id="water-pct" style="font-size:10px; color:#d0ebff; min-width:28px; text-align:right;">100%</span>
+      </div>
+      <span style="font-size:10px; color:#b7d6ae;">Space: Spray Water</span>
     </div>
   </div>
 
@@ -243,6 +251,8 @@
     let timeRemaining = 90;
     let gameWon = false;
     let gameOver = false;
+    let waterSupply = 100;
+    let waterParticles = [];
     let bridges = [];
     let butterflies = [];
     let motes = [];
@@ -265,7 +275,8 @@
       up: false,
       down: false,
       left: false,
-      right: false
+      right: false,
+      spray: false
     };
 
     function handleKey(e, isDown) {
@@ -274,12 +285,13 @@
       else if (k === 'arrowdown' || k === 's') { keys.down = isDown; e.preventDefault(); }
       else if (k === 'arrowleft' || k === 'a') { keys.left = isDown; e.preventDefault(); }
       else if (k === 'arrowright' || k === 'd') { keys.right = isDown; e.preventDefault(); }
+      else if (k === ' ' || k === 'e') { keys.spray = isDown; e.preventDefault(); }
     }
 
     window.addEventListener('keydown', (e) => handleKey(e, true));
     window.addEventListener('keyup', (e) => handleKey(e, false));
     window.addEventListener('blur', () => {
-      keys.up = keys.down = keys.left = keys.right = false;
+      keys.up = keys.down = keys.left = keys.right = keys.spray = false;
     });
 
     function updatePlayer(dt) {
@@ -859,6 +871,85 @@
       }
     }
 
+    function updateWaterResource(dt) {
+      // Refill slowly when standing near the riverbank
+      const distToRiver = Math.abs(player.x - getRiverX(player.y));
+      if (distToRiver < RIVER_HALF_W + 26 && waterSupply < 100) {
+        waterSupply = Math.min(100, waterSupply + dt * 22);
+      }
+
+      // Spray water forward when holding Space / E
+      if (keys.spray && waterSupply > 0) {
+        waterSupply = Math.max(0, waterSupply - dt * 24);
+        const dirAngle = Math.atan2(player.facingY, player.facingX);
+        for (let i = 0; i < 2; i++) {
+          const spread = (Math.random() - 0.5) * 0.42;
+          const spd = 140 + Math.random() * 70;
+          waterParticles.push({
+            x: player.x + player.facingX * 14,
+            y: player.y - 22 + player.facingY * 10,
+            vx: Math.cos(dirAngle + spread) * spd,
+            vy: Math.sin(dirAngle + spread) * spd,
+            r: 3 + Math.random() * 3.2,
+            life: 0,
+            maxLife: 0.42 + Math.random() * 0.16,
+            steam: false
+          });
+        }
+
+        // Reduce or extinguish nearby fire zones in front of the player
+        for (let i = fireZones.length - 1; i >= 0; i--) {
+          const fire = fireZones[i];
+          const dx = fire.x - player.x;
+          const dy = fire.y - player.y;
+          const d = Math.hypot(dx, dy);
+          if (d < fire.r + 82) {
+            fire.r -= dt * 16;
+            if (Math.random() < dt * 10) {
+              waterParticles.push({
+                x: fire.x + (Math.random() - 0.5) * fire.r,
+                y: fire.y - 6,
+                vx: (Math.random() - 0.5) * 24,
+                vy: -38 - Math.random() * 25,
+                r: 6 + Math.random() * 5,
+                life: 0,
+                maxLife: 0.65,
+                steam: true
+              });
+            }
+            if (fire.r <= 10) {
+              fireZones.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      // Update & draw water/steam particles
+      for (let i = waterParticles.length - 1; i >= 0; i--) {
+        const p = waterParticles[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          waterParticles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const alpha = 1 - p.life / p.maxLife;
+        ctx.fillStyle = p.steam
+          ? `rgba(235, 245, 255, ${alpha * 0.55})`
+          : `rgba(100, 195, 255, ${alpha * 0.85})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.steam ? p.r + p.life * 10 : p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Update HUD water bar
+      const bar = document.getElementById('water-bar');
+      const pct = document.getElementById('water-pct');
+      if (bar) bar.style.width = `${Math.round(waterSupply)}%`;
+      if (pct) pct.textContent = `${Math.round(waterSupply)}%`;
+    }
+
     function drawSafeZone(t) {
       const pulse = 0.88 + Math.sin(t * 3.2) * 0.12;
       ctx.save();
@@ -1414,6 +1505,8 @@
       timeRemaining = 90;
       gameWon = false;
       gameOver = false;
+      waterSupply = 100;
+      waterParticles = [];
       const timerEl = document.getElementById('timer-display');
       if (timerEl) {
         timerEl.textContent = 'Time: 90s';
@@ -2275,6 +2368,7 @@
       for (const d of drawables) d.fn();
 
       checkRescues(dt);
+      updateWaterResource(dt);
       updateAndDrawSmoke(dt);
       drawButterflies(t, dt);
       drawSunbeams(theme);
