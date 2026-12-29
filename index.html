@@ -121,9 +121,9 @@
       <p style="margin-top:4px; color:#e7f3df;">Move: Arrow Keys or WASD</p>
     </div>
     <div class="badge" id="mission-badge" style="display:flex; flex-direction:column; gap:2px;">
-      <span style="font-size:13px; font-weight:600; color:#9ce889;">Level 1 — Safe: <span id="rescue-count">0</span> / 3</span>
+      <span style="font-size:13px; font-weight:600; color:#9ce889;">Level 1 — Safe: <span id="rescue-count">0</span> / 5</span>
       <span style="font-size:11px; color:#ffe082;">Following: <span id="follow-count">0</span></span>
-      <span id="timer-display" style="font-size:13px; font-weight:700; color:#ffffff; margin-top:2px;">Time: 60s</span>
+      <span id="timer-display" style="font-size:13px; font-weight:700; color:#ffffff; margin-top:2px;">Time: 75s</span>
     </div>
   </div>
 
@@ -135,7 +135,7 @@
 
   <div id="win-banner" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(16,32,22,0.92); backdrop-filter:blur(12px); border:1px solid rgba(167,224,152,0.45); border-radius:18px; padding:26px 34px; text-align:center; color:#edf7e8; box-shadow:0 18px 48px rgba(0,0,0,0.48); z-index:20;">
     <h2 style="font-size:22px; margin-bottom:6px; color:#9ce889;">Level 1 Complete!</h2>
-    <p style="font-size:13px; color:#cfe3c8; margin-bottom:18px;">You guided all 3 people to the Safe Rescue Zone.</p>
+    <p style="font-size:13px; color:#cfe3c8; margin-bottom:18px;">You guided all 5 people to the Safe Rescue Zone.</p>
     <button id="btn-play-again" type="button" style="appearance:none; border:none; background:#4e8c4a; color:#fff; font-size:13px; font-weight:600; padding:10px 22px; border-radius:999px; cursor:pointer; box-shadow:0 4px 14px rgba(78,140,74,0.45);">Play Again</button>
   </div>
 
@@ -240,7 +240,7 @@
     let survivors = [];
     let rescueEffects = [];
     let safeZone = { x: 0, y: 0, r: 58 };
-    let timeRemaining = 60;
+    let timeRemaining = 75;
     let gameWon = false;
     let gameOver = false;
     let butterflies = [];
@@ -1256,12 +1256,12 @@
       document.getElementById('follow-count').textContent = '0';
       document.getElementById('win-banner').style.display = 'none';
       document.getElementById('gameover-banner').style.display = 'none';
-      timeRemaining = 60;
+      timeRemaining = 75;
       gameWon = false;
       gameOver = false;
       const timerEl = document.getElementById('timer-display');
       if (timerEl) {
-        timerEl.textContent = 'Time: 60s';
+        timerEl.textContent = 'Time: 75s';
         timerEl.style.color = '#ffffff';
       }
       motes = [];
@@ -1454,23 +1454,26 @@
         fireZones.push({ x, y, r, maxR: r + 20 + rng() * 12, phase: rng() * Math.PI * 2, tongues });
       }
 
-      // Three stranded people in the forest who need to be rescued
+      // Five stranded people in the forest who need to be rescued
       const survivorStyles = [
         { shirt: '#2b8a3e', hair: '#4a3222' },
         { shirt: '#1c7ed6', hair: '#2b2118' },
-        { shirt: '#9c36b5', hair: '#8d5524' }
+        { shirt: '#9c36b5', hair: '#8d5524' },
+        { shirt: '#e67700', hair: '#3b2416' },
+        { shirt: '#0b7285', hair: '#1e1b18' }
       ];
       attempts = 0;
-      while (survivors.length < 3 && attempts < 800) {
+      while (survivors.length < 5 && attempts < 1200) {
         attempts++;
         const x = 90 + rng() * (width - 180);
         const y = 100 + rng() * (height - 190);
         const { dist } = distanceToPath(x, y);
-        if (dist < pathW * 0.95) continue;
-        if (Math.hypot(x - player.x, y - player.y) < 160) continue;
-        if (survivors.some(s => Math.hypot(s.x - x, s.y - y) < 180)) continue;
-        if (fireZones.some(f => Math.hypot(f.x - x, f.y - y) < f.r + 52)) continue;
-        if (rocks.some(rk => Math.hypot(rk.x - x, rk.y - y) < rk.r + 36)) continue;
+        if (dist < pathW * 0.85) continue;
+        if (Math.hypot(x - player.x, y - player.y) < 130) continue;
+        if (Math.hypot(x - safeZone.x, y - safeZone.y) < safeZone.r + 50) continue;
+        if (survivors.some(s => Math.hypot(s.x - x, s.y - y) < 130)) continue;
+        if (fireZones.some(f => Math.hypot(f.x - x, f.y - y) < f.r + 44)) continue;
+        if (rocks.some(rk => Math.hypot(rk.x - x, rk.y - y) < rk.r + 32)) continue;
 
         const style = survivorStyles[survivors.length];
         survivors.push({
