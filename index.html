@@ -156,6 +156,7 @@
     <button id="btn-golden" type="button">Golden Hour</button>
     <button id="btn-dusk" type="button">Dusk</button>
     <div class="divider"></div>
+    <button id="btn-heli" type="button">Call Heli (H)</button>
     <button id="btn-regen" type="button">New Forest</button>
   </div>
 
@@ -253,6 +254,17 @@
     let gameOver = false;
     let waterSupply = 100;
     let waterParticles = [];
+    let heli = {
+      active: false,
+      state: 'idle', // 'idle' | 'inbound' | 'hover' | 'outbound'
+      x: -120,
+      y: -120,
+      tx: 0,
+      ty: 0,
+      timer: 0,
+      cooldown: 0,
+      rotorAngle: 0
+    };
     let bridges = [];
     let butterflies = [];
     let motes = [];
@@ -286,6 +298,7 @@
       else if (k === 'arrowleft' || k === 'a') { keys.left = isDown; e.preventDefault(); }
       else if (k === 'arrowright' || k === 'd') { keys.right = isDown; e.preventDefault(); }
       else if (k === ' ' || k === 'e') { keys.spray = isDown; e.preventDefault(); }
+      else if (k === 'h' && isDown) { callHelicopter(); e.preventDefault(); }
     }
 
     window.addEventListener('keydown', (e) => handleKey(e, true));
@@ -869,6 +882,151 @@
           player.x = rx + side * (RIVER_HALF_W + 7);
         }
       }
+    }
+
+    function callHelicopter() {
+      if (heli.active || heli.cooldown > 0 || gameWon || gameOver) return;
+      // Target the largest fire zone, or near the player if no fires remain
+      let targetX = player.x;
+      let targetY = player.y;
+      if (fireZones.length > 0) {
+        let best = fireZones[0];
+        for (const f of fireZones) {
+          if (f.r > best.r) best = f;
+        }
+        targetX = best.x;
+        targetY = best.y;
+      }
+      heli.active = true;
+      heli.state = 'inbound';
+      heli.x = -110;
+      heli.y = targetY - 60;
+      heli.tx = targetX;
+      heli.ty = targetY;
+      heli.timer = 0;
+    }
+
+    function updateAndDrawHelicopter(dt) {
+      const btn = document.getElementById('btn-heli');
+      if (heli.cooldown > 0) {
+        heli.cooldown = Math.max(0, heli.cooldown - dt);
+        if (btn) btn.textContent = `Heli (${Math.ceil(heli.cooldown)}s)`;
+      } else if (btn && !heli.active) {
+        btn.textContent = 'Call Heli (H)';
+      }
+
+      if (!heli.active) return;
+
+      heli.rotorAngle += dt * 28;
+      const spd = 290;
+
+      if (heli.state === 'inbound') {
+        const dx = heli.tx - heli.x;
+        const dy = heli.ty - heli.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 10) {
+          heli.state = 'hover';
+          heli.timer = 1.8;
+        } else {
+          heli.x += (dx / d) * spd * dt;
+          heli.y += (dy / d) * spd * dt;
+        }
+      } else if (heli.state === 'hover') {
+        heli.timer -= dt;
+        // Massive water drop extinguishing nearby fires
+        for (let i = 0; i < 4; i++) {
+          waterParticles.push({
+            x: heli.x + (Math.random() - 0.5) * 44,
+            y: heli.y + (Math.random() - 0.5) * 28,
+            vx: (Math.random() - 0.5) * 60,
+            vy: 20 + Math.random() * 45,
+            r: 5 + Math.random() * 5,
+            life: 0,
+            maxLife: 0.55,
+            steam: false
+          });
+        }
+        for (let i = fireZones.length - 1; i >= 0; i--) {
+          const fire = fireZones[i];
+          if (Math.hypot(fire.x - heli.x, fire.y - heli.y) < fire.r + 95) {
+            fire.r -= dt * 26;
+            if (Math.random() < dt * 12) {
+              waterParticles.push({
+                x: fire.x + (Math.random() - 0.5) * fire.r,
+                y: fire.y - 8,
+                vx: (Math.random() - 0.5) * 35,
+                vy: -48 - Math.random() * 30,
+                r: 8 + Math.random() * 6,
+                life: 0,
+                maxLife: 0.75,
+                steam: true
+              });
+            }
+            if (fire.r <= 10) fireZones.splice(i, 1);
+          }
+        }
+        if (heli.timer <= 0) {
+          heli.state = 'outbound';
+        }
+      } else if (heli.state === 'outbound') {
+        heli.x += spd * 1.15 * dt;
+        heli.y -= 55 * dt;
+        if (heli.x > width + 140) {
+          heli.active = false;
+          heli.state = 'idle';
+          heli.cooldown = 15;
+        }
+      }
+
+      // Draw helicopter shadow on the ground
+      ctx.save();
+      ctx.translate(heli.x + 26, heli.y + 42);
+      ctx.fillStyle = 'rgba(10, 24, 16, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 38, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Draw rescue helicopter body
+      ctx.save();
+      ctx.translate(heli.x, heli.y);
+
+      // Tail boom
+      ctx.fillStyle = '#c92a2a';
+      ctx.fillRect(-46, -5, 32, 10);
+      ctx.fillStyle = '#f8f9fa';
+      ctx.fillRect(-48, -11, 6, 22);
+
+      // Main cabin fuselage
+      ctx.fillStyle = '#e03131';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 28, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cockpit glass
+      ctx.fillStyle = '#74c0fc';
+      ctx.beginPath();
+      ctx.ellipse(15, 0, 11, 10, 0, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.fill();
+
+      // White rescue cross emblem
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-8, -3, 14, 6);
+      ctx.fillRect(-4, -7, 6, 14);
+
+      // Spinning main rotor blades
+      ctx.save();
+      ctx.rotate(heli.rotorAngle);
+      ctx.fillStyle = 'rgba(30, 36, 40, 0.72)';
+      ctx.fillRect(-52, -2.5, 104, 5);
+      ctx.fillRect(-2.5, -52, 5, 104);
+      ctx.fillStyle = '#495057';
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.restore();
     }
 
     function updateWaterResource(dt) {
@@ -1507,6 +1665,9 @@
       gameOver = false;
       waterSupply = 100;
       waterParticles = [];
+      heli.active = false;
+      heli.state = 'idle';
+      heli.cooldown = 0;
       const timerEl = document.getElementById('timer-display');
       if (timerEl) {
         timerEl.textContent = 'Time: 90s';
@@ -2371,6 +2532,7 @@
       updateWaterResource(dt);
       updateAndDrawSmoke(dt);
       drawButterflies(t, dt);
+      updateAndDrawHelicopter(dt);
       drawSunbeams(theme);
 
       if (theme.ambientOverlay !== 'rgba(255, 250, 220, 0.0)') {
@@ -2414,6 +2576,7 @@
       player.initialized = false;
       generateScene();
     });
+    document.getElementById('btn-heli').addEventListener('click', callHelicopter);
     document.getElementById('btn-play-again').addEventListener('click', () => {
       currentSeed = Math.floor(Math.random() * 1000000);
       player.initialized = false;
