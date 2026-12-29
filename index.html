@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whispering Pines — 2D Forest Environment</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #14281a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .badge {
+      background: rgba(16, 32, 22, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(167, 224, 152, 0.25);
+      border-radius: 12px;
+      padding: 10px 14px;
+      color: #edf7e8;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    }
+
+    .badge h1 {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .badge p {
+      font-size: 11px;
+      color: #b7d6ae;
+      margin-top: 2px;
+    }
+
+    .controls {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 8px;
+      background: rgba(16, 32, 22, 0.75);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(167, 224, 152, 0.25);
+      border-radius: 999px;
+      padding: 6px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+      z-index: 10;
+    }
+
+    .controls button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #d7ebd0;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 7px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease, transform 0.12s ease;
+    }
+
+    .controls button:hover {
+      background: rgba(167, 224, 152, 0.18);
+      color: #ffffff;
+    }
+
+    .controls button.active {
+      background: #4e8c4a;
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(78, 140, 74, 0.45);
+    }
+
+    .controls button:active {
+      transform: scale(0.96);
+    }
+
+    .divider {
+      width: 1px;
+      background: rgba(167, 224, 152, 0.22);
+      margin: 4px 2px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="hud">
+    <div class="badge">
+      <h1>Whispering Pines</h1>
+      <p>2D Forest Rescue Pathway</p>
+    </div>
+  </div>
+
+  <div class="controls" aria-label="Environment controls">
+    <button id="btn-day" class="active" type="button">Morning</button>
+    <button id="btn-golden" type="button">Golden Hour</button>
+    <button id="btn-dusk" type="button">Dusk</button>
+    <div class="divider"></div>
+    <button id="btn-regen" type="button">New Forest</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+
+    let width = 0;
+    let height = 0;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    // Deterministic seeded RNG so layout is stable on resize until regenerated
+    let currentSeed = 4219;
+    function mulberry32(a) {
+      return function () {
+        let t = (a += 0x6d2b79f5);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    let timeOfDay = 'day'; // 'day' | 'golden' | 'dusk'
+
+    const themes = {
+      day: {
+        groundA: '#5ea14f',
+        groundB: '#3e7c3e',
+        groundC: '#2f6332',
+        pathEdge: '#6d543a',
+        pathOuter: '#b89468',
+        pathInner: '#dcc094',
+        pathHighlight: '#ebd4ae',
+        shadowAlpha: 0.24,
+        sunColor: 'rgba(255, 248, 200, 0.14)',
+        ambientOverlay: 'rgba(255, 250, 220, 0.0)',
+        lanternGlow: 0.22,
+        moteColor: 'rgba(255, 252, 214, 0.72)'
+      },
+      golden: {
+        groundA: '#709b44',
+        groundB: '#477234',
+        groundC: '#315429',
+        pathEdge: '#6e4a30',
+        pathOuter: '#c48f5a',
+        pathInner: '#e7bc82',
+        pathHighlight: '#f5d4a2',
+        shadowAlpha: 0.30,
+        sunColor: 'rgba(255, 198, 108, 0.22)',
+        ambientOverlay: 'rgba(255, 154, 66, 0.10)',
+        lanternGlow: 0.65,
+        moteColor: 'rgba(255, 224, 148, 0.85)'
+      },
+      dusk: {
+        groundA: '#2d5c3b',
+        groundB: '#1f4430',
+        groundC: '#152f24',
+        pathEdge: '#3e352d',
+        pathOuter: '#6d5c4c',
+        pathInner: '#8a7662',
+        pathHighlight: '#a18c76',
+        shadowAlpha: 0.38,
+        sunColor: 'rgba(130, 175, 255, 0.06)',
+        ambientOverlay: 'rgba(14, 28, 48, 0.34)',
+        lanternGlow: 1.0,
+        moteColor: 'rgba(232, 255, 130, 0.92)'
+      }
+    };
+
+    // Scene entities
+    let pathPoints = [];
+    let trees = [];
+    let rocks = [];
+    let grassTufts = [];
+    let flowers = [];
+    let ferns = [];
+    let patches = [];
+    let pebbles = [];
+    let steppingStones = [];
+    let lanterns = [];
+    let butterflies = [];
+    let motes = [];
+    let signpost = { x: 0, y: 0 };
+
+    function sampleCubicBezier(p0, p1, p2, p3, t) {
+      const mt = 1 - t;
+      return {
+        x: mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x,
+        y: mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y
+      };
+    }
+
+    function buildPath() {
+      const p0 = { x: -40, y: height * 0.78 };
+      const p1 = { x: width * 0.28, y: height * 0.82 };
+      const p2 = { x: width * 0.34, y: height * 0.34 };
+      const p3 = { x: width * 0.62, y: height * 0.42 };
+
+      const q0 = p3;
+      const q1 = { x: width * 0.78, y: height * 0.48 };
+      const q2 = { x: width * 0.82, y: height * 0.22 };
+      const q3 = { x: width + 50, y: height * 0.24 };
+
+      pathPoints = [];
+      const steps = 60;
+      for (let i = 0; i <= steps; i++) {
+        pathPoints.push(sampleCubicBezier(p0, p1, p2, p3, i / steps));
+      }
+      for (let i = 1; i <= steps; i++) {
+        pathPoints.push(sampleCubicBezier(q0, q1, q2, q3, i / steps));
+      }
+    }
+
+    function distanceToPath(x, y) {
+      let minDist = Infinity;
+      let nearestIdx = 0;
+      for (let i = 0; i < pathPoints.length; i++) {
+        const dx = x - pathPoints[i].x;
+        const dy = y - pathPoints[i].y;
+        const d = Math.hypot(dx, dy);
+        if (d < minDist) {
+          minDist = d;
+          nearestIdx = i;
+        }
+      }
+      return { dist: minDist, idx: nearestIdx };
+    }
+
+    function getPathWidth() {
+      return Math.max(54, Math.min(92, Math.min(width, height) * 0.11));
+    }
+
+    function generateScene() {
+      const rng = mulberry32(currentSeed);
+      buildPath();
+
+      const pathW = getPathWidth();
+      trees = [];
+      rocks = [];
+      grassTufts = [];
+      flowers = [];
+      ferns = [];
+      patches = [];
+      pebbles = [];
+      steppingStones = [];
+      lanterns = [];
+      butterflies = [];
+      motes = [];
+
+      // Organic ground moss patches
+      for (let i = 0; i < 24; i++) {
+        patches.push({
+          x: rng() * width,
+          y: rng() * height,
+          rx: 50 + rng() * 110,
+          ry: 32 + rng() * 75,
+          rot: rng() * Math.PI,
+          tone: rng() > 0.5 ? 'light' : 'dark'
+        });
+      }
+
+      // Pebbles along the rescue pathway
+      for (let i = 0; i < 110; i++) {
+        const idx = Math.floor(rng() * pathPoints.length);
+        const pt = pathPoints[idx];
+        const offset = (rng() - 0.5) * pathW * 0.85;
+        const ang = rng() * Math.PI * 2;
+        pebbles.push({
+          x: pt.x + Math.cos(ang) * offset * 0.4,
+          y: pt.y + offset * 0.85,
+          rx: 2 + rng() * 4.5,
+          ry: 1.5 + rng() * 3,
+          rot: rng() * Math.PI,
+          shade: rng()
+        });
+      }
+
+      // Clear flat stepping stones near the start & curve of the rescue pathway
+      for (let i = 10; i < pathPoints.length - 10; i += 10) {
+        const pt = pathPoints[i];
+        const next = pathPoints[Math.min(i + 2, pathPoints.length - 1)];
+        const angle = Math.atan2(next.y - pt.y, next.x - pt.x);
+        steppingStones.push({
+          x: pt.x + (rng() - 0.5) * 14,
+          y: pt.y + (rng() - 0.5) * 10,
+          rx: 13 + rng() * 8,
+          ry: 8 + rng() * 5,
+          rot: angle + (rng() - 0.5) * 0.4
+        });
+      }
+
+      // Wooden path lanterns along the rescue pathway
+      const lanternIndices = [16, 44, 72, 98];
+      lanternIndices.forEach((idx, i) => {
+        if (idx >= pathPoints.length - 2) return;
+        const pt = pathPoints[idx];
+        const next = pathPoints[idx + 1];
+        const dx = next.x - pt.x;
+        const dy = next.y - pt.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const side = i % 2 === 0 ? -1 : 1;
+        lanterns.push({
+          x: pt.x + nx * side * (pathW * 0.72),
+          y: pt.y + ny * side * (pathW * 0.72),
+          phase: rng() * Math.PI * 2
+        });
+      });
+
+      // Wooden rescue signpost near the beginning of the pathway
+      const signPt = pathPoints[22];
+      signpost = {
+        x: signPt.x - 18,
+        y: signPt.y - pathW * 0.88
+      };
+
+      // Rocks framing the path and scattered in clearings
+      const rockCount = Math.floor((width * height) / 38000) + 12;
+      let attempts = 0;
+      while (rocks.length < rockCount && attempts < 500) {
+        attempts++;
+        const x = rng() * width;
+        const y = rng() * height;
+        const r = 14 + rng() * 24;
+        const { dist } = distanceToPath(x, y);
+        if (dist < pathW * 0.72 + r) continue;
+        if (rocks.some(o => Math.hypot(o.x - x, o.y - y) < (o.r + r) * 0.9)) continue;
+
+        rocks.push({
+          x,
+          y,
+          r,
+          scaleY: 0.62 + rng() * 0.2,
+          rot: (rng() - 0.5) * 0.35,
+          moss: rng() > 0.35,
+          seed: rng()
+        });
+      }
+
+      // Trees (never block the rescue pathway)
+      const treeTarget = Math.floor((width * height) / 22000) + 18;
+      attempts = 0;
+      while (trees.length < treeTarget && attempts < 1400) {
+        attempts++;
+        const x = rng() * width;
+        const y = rng() * (height + 40) - 20;
+        const scale = 0.78 + rng() * 0.58;
+        const canopyRadius = 46 * scale;
+        const { dist } = distanceToPath(x, y);
+        if (dist < pathW * 0.92 + canopyRadius * 0.52) continue;
+        if (Math.hypot(x - signpost.x, y - signpost.y) < 88) continue;
+        if (trees.some(t => Math.hypot(t.x - x, t.y - y) < (t.radius + canopyRadius) * 0.68)) continue;
+
+        trees.push({
+          x,
+          y,
+          scale,
+          radius: canopyRadius,
+          type: rng() > 0.42 ? 'oak' : 'pine',
+          hueShift: (rng() - 0.5) * 14,
+          swayOffset: rng() * Math.PI * 2,
+          swaySpeed: 0.8 + rng() * 0.5
+        });
+      }
+
+      // Ferns tucked near rocks and tree bases
+      for (let i = 0; i < 48; i++) {
+        const x = rng() * width;
+        const y = rng() * height;
+        if (distanceToPath(x, y).dist < pathW * 0.72) continue;
+        ferns.push({
+          x,
+          y,
+          size: 10 + rng() * 11,
+          leaves: 5 + Math.floor(rng() * 3),
+          rot: rng() * Math.PI * 2,
+          phase: rng() * Math.PI * 2
+        });
+      }
+
+      // Swaying grass tufts
+      const grassCount = Math.floor((width * height) / 4200);
+      for (let i = 0; i < grassCount; i++) {
+        const x = rng() * width;
+        const y = rng() * height;
+        if (distanceToPath(x, y).dist < pathW * 0.58) continue;
+        grassTufts.push({
+          x,
+          y,
+          h: 9 + rng() * 12,
+          blades: 3 + Math.floor(rng() * 3),
+          phase: rng() * Math.PI * 2,
+          shade: rng()
+        });
+      }
+
+      // Wildflowers
+      const flowerColors = ['#fff8d6', '#ffd166', '#f4a7c2', '#a8d8ff', '#ffffff'];
+      for (let i = 0; i < 95; i++) {
+        const x = rng() * width;
+        const y = rng() * height;
+        if (distanceToPath(x, y).dist < pathW * 0.68) continue;
+        flowers.push({
+          x,
+          y,
+          r: 2.4 + rng() * 2.2,
+          color: flowerColors[Math.floor(rng() * flowerColors.length)],
+          phase: rng() * Math.PI * 2
+        });
+      }
+
+      // Butterflies
+      const butterflyColors = ['#ffe066', '#ffb4d9', '#a6e4ff'];
+      for (let i = 0; i < 5; i++) {
+        butterflies.push({
+          x: rng() * width,
+          y: rng() * height,
+          vx: (rng() - 0.5) * 28,
+          vy: (rng() - 0.5) * 20,
+          phase: rng() * Math.PI * 2,
+          color: butterflyColors[i % butterflyColors.length],
+          scale: 0.8 + rng() * 0.4
+        });
+      }
+
+      // Floating pollen / fireflies
+      for (let i = 0; i < 42; i++) {
+        motes.push({
+          x: rng() * width,
+          y: rng() * height,
+          r: 1.5 + rng() * 2.5,
+          speedX: 6 + rng() * 14,
+          speedY: -5 + rng() * 10,
+          phase: rng() * Math.PI * 2
+        });
+      }
+    }
+
+    function resize() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      generateScene();
+    }
+
+    function drawGround(theme) {
+      const grad = ctx.createRadialGradient(
+        width * 0.35, height * 0.25, 40,
+        width * 0.5, height * 0.5, Math.max(width, height) * 0.85
+      );
+      grad.addColorStop(0, theme.groundA);
+      grad.addColorStop(0.55, theme.groundB);
+      grad.addColorStop(1, theme.groundC);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Soft moss patches
+      for (const p of patches) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = p.tone === 'light'
+          ? 'rgba(130, 198, 92, 0.14)'
+          : 'rgba(18, 52, 24, 0.16)';
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function strokePathCurve(lineWidth, strokeStyle) {
+      ctx.beginPath();
+      ctx.moveTo(pathPoints[0].x, pathPoints[0].y);
+      for (let i = 1; i < pathPoints.length; i++) {
+        ctx.lineTo(pathPoints[i].x, pathPoints[i].y);
+      }
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = strokeStyle;
+      ctx.stroke();
+    }
+
+    function drawPath(theme) {
+      const w = getPathWidth();
+
+      // Subtle grass verge shadow
+      strokePathCurve(w + 22, 'rgba(18, 42, 20, 0.25)');
+      // Worn earth border
+      strokePathCurve(w + 10, theme.pathEdge);
+      // Outer sandy dirt
+      strokePathCurve(w, theme.pathOuter);
+      // Inner clear walking lane
+      strokePathCurve(w * 0.72, theme.pathInner);
+      // Center sunlit track
+      strokePathCurve(w * 0.34, theme.pathHighlight);
+
+      // Flat stepping stones
+      for (const s of steppingStones) {
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.rot);
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.beginPath();
+        ctx.ellipse(2, 3, s.rx, s.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = timeOfDay === 'dusk' ? '#7a756c' : '#cfc5b4';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, s.rx, s.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = timeOfDay === 'dusk' ? '#928d84' : '#e6dfd1';
+        ctx.beginPath();
+        ctx.ellipse(-2, -1.5, s.rx * 0.65, s.ry * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Pebbles
+      for (const p of pebbles) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.shade > 0.5
+          ? 'rgba(112, 86, 56, 0.38)'
+          : 'rgba(255, 240, 210, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawFerns(t) {
+      for (const f of ferns) {
+        const sway = Math.sin(t * 1.6 + f.phase) * 0.08;
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.rot + sway);
+        for (let i = 0; i < f.leaves; i++) {
+          const a = (i / f.leaves) * Math.PI * 2;
+          ctx.save();
+          ctx.rotate(a);
+          ctx.fillStyle = timeOfDay === 'dusk' ? '#1f5a38' : '#2f7a3e';
+          ctx.beginPath();
+          ctx.ellipse(f.size * 0.6, 0, f.size * 0.65, f.size * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = timeOfDay === 'dusk' ? '#2e7548' : '#4da350';
+          ctx.beginPath();
+          ctx.ellipse(f.size * 0.55, -0.5, f.size * 0.48, f.size * 0.12, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    }
+
+    function drawGrass(t) {
+      for (const g of grassTufts) {
+        const sway = Math.sin(t * 2.1 + g.phase) * 3.2;
+        ctx.strokeStyle = timeOfDay === 'dusk'
+          ? (g.shade > 0.5 ? '#2d6a42' : '#1f4f32')
+          : (g.shade > 0.5 ? '#72c258' : '#4b9c46');
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < g.blades; i++) {
+          const spread = (i - (g.blades - 1) / 2) * 3.5;
+          ctx.beginPath();
+          ctx.moveTo(g.x + spread * 0.5, g.y);
+          ctx.quadraticCurveTo(
+            g.x + spread + sway * 0.5, g.y - g.h * 0.55,
+            g.x + spread * 1.45 + sway, g.y - g.h
+          );
+          ctx.stroke();
+        }
+      }
+    }
+
+    function drawFlowers(t) {
+      for (const fl of flowers) {
+        const sway = Math.sin(t * 1.8 + fl.phase) * 1.5;
+        ctx.save();
+        ctx.translate(fl.x + sway, fl.y);
+        ctx.fillStyle = fl.color;
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * fl.r * 0.8, Math.sin(a) * fl.r * 0.8, fl.r * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#f2b705';
+        ctx.beginPath();
+        ctx.arc(0, 0, fl.r * 0.48, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawRock(rock, theme) {
+      const { x, y, r, scaleY, rot, moss } = rock;
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Contact shadow
+      ctx.fillStyle = `rgba(10, 24, 12, ${theme.shadowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(5, r * scaleY * 0.48, r * 1.12, r * scaleY * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(rot);
+
+      // Base rock body
+      ctx.fillStyle = timeOfDay === 'dusk' ? '#465254' : '#6f7c78';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, r * scaleY, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Secondary rocky facet
+      ctx.fillStyle = timeOfDay === 'dusk' ? '#586668' : '#8b9993';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.14, -r * scaleY * 0.18, r * 0.76, r * scaleY * 0.65, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Highlight
+      ctx.fillStyle = timeOfDay === 'dusk' ? 'rgba(180,200,210,0.16)' : 'rgba(235, 244, 232, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.28, -r * scaleY * 0.34, r * 0.36, r * scaleY * 0.24, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Moss cap
+      if (moss) {
+        ctx.fillStyle = timeOfDay === 'dusk' ? '#2c6639' : '#58a846';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.22, -r * scaleY * 0.25, r * 0.42, r * scaleY * 0.28, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = timeOfDay === 'dusk' ? '#3a7e46' : '#78c957';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.3, -r * scaleY * 0.32, r * 0.22, r * scaleY * 0.14, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function drawSignpost(theme) {
+      const { x, y } = signpost;
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Shadow
+      ctx.fillStyle = `rgba(10, 24, 12, ${theme.shadowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(8, 2, 16, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Post
+      ctx.fillStyle = '#5c3c24';
+      ctx.fillRect(-4, -46, 8, 48);
+
+      // Arrow board
+      ctx.fillStyle = '#8b5e36';
+      ctx.beginPath();
+      ctx.moveTo(-24, -42);
+      ctx.lineTo(22, -42);
+      ctx.lineTo(32, -32);
+      ctx.lineTo(22, -22);
+      ctx.lineTo(-24, -22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#4a2e19';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Crisp text
+      ctx.fillStyle = '#fff5dc';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('RESCUE', 1, -29);
+
+      ctx.restore();
+    }
+
+    function drawLantern(lantern, theme, t) {
+      const { x, y, phase } = lantern;
+      const flicker = 0.92 + Math.sin(t * 5 + phase) * 0.08;
+
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Shadow
+      ctx.fillStyle = `rgba(10, 24, 12, ${theme.shadowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(4, 2, 10, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Post
+      ctx.fillStyle = '#4e331f';
+      ctx.fillRect(-2.5, -28, 5, 29);
+
+      // Warm radial glow
+      const glowRadius = (28 + theme.lanternGlow * 36) * flicker;
+      const glow = ctx.createRadialGradient(0, -24, 2, 0, -24, glowRadius);
+      glow.addColorStop(0, `rgba(255, 230, 145, ${0.55 * theme.lanternGlow})`);
+      glow.addColorStop(1, 'rgba(255, 190, 90, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -24, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lantern cap & glass
+      ctx.fillStyle = '#2d241c';
+      ctx.fillRect(-6, -32, 12, 3);
+      ctx.fillStyle = '#ffe58f';
+      ctx.fillRect(-4.5, -29, 9, 8);
+      ctx.fillStyle = '#2d241c';
+      ctx.fillRect(-5.5, -21, 11, 2.5);
+
+      ctx.restore();
+    }
+
+    function drawOakTree(tree, theme, t) {
+      const s = tree.scale;
+      const sway = Math.sin(t * tree.swaySpeed + tree.swayOffset) * 3.5 * s;
+
+      ctx.save();
+      ctx.translate(tree.x, tree.y);
+
+      // Ground shadow
+      ctx.fillStyle = `rgba(10, 26, 14, ${theme.shadowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(16 * s, 8 * s, 46 * s, 22 * s, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Trunk
+      ctx.fillStyle = '#5a3a22';
+      ctx.beginPath();
+      ctx.roundRect(-8 * s, -28 * s, 16 * s, 32 * s, 4 * s);
+      ctx.fill();
+
+      // Trunk highlight
+      ctx.fillStyle = '#734b2c';
+      ctx.fillRect(-5 * s, -26 * s, 5 * s, 28 * s);
+
+      // Layered canopy clusters
+      ctx.translate(sway, 0);
+      const darkGreen = timeOfDay === 'dusk' ? '#1c4d2e' : '#246631';
+      const midGreen = timeOfDay === 'dusk' ? '#28693c' : '#3d8c3e';
+      const lightGreen = timeOfDay === 'dusk' ? '#3d854b' : '#6cb84d';
+
+      const blobs = [
+        { x: -24, y: -44, r: 26, c: darkGreen },
+        { x: 24, y: -42, r: 25, c: darkGreen },
+        { x: 0, y: -32, r: 30, c: darkGreen },
+        { x: -16, y: -56, r: 25, c: midGreen },
+        { x: 18, y: -54, r: 24, c: midGreen },
+        { x: 0, y: -64, r: 28, c: midGreen },
+        { x: -8, y: -70, r: 19, c: lightGreen },
+        { x: 12, y: -64, r: 14, c: lightGreen }
+      ];
+
+      for (const b of blobs) {
+        ctx.fillStyle = b.c;
+        ctx.beginPath();
+        ctx.arc(b.x * s, b.y * s, b.r * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function drawPineTree(tree, theme, t) {
+      const s = tree.scale;
+      const sway = Math.sin(t * tree.swaySpeed + tree.swayOffset) * 2.8 * s;
+
+      ctx.save();
+      ctx.translate(tree.x, tree.y);
+
+      // Shadow
+      ctx.fillStyle = `rgba(10, 26, 14, ${theme.shadowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(14 * s, 7 * s, 38 * s, 18 * s, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Trunk
+      ctx.fillStyle = '#4f321d';
+      ctx.fillRect(-6 * s, -22 * s, 12 * s, 26 * s);
+
+      const darkPine = timeOfDay === 'dusk' ? '#133a27' : '#1b5431';
+      const midPine = timeOfDay === 'dusk' ? '#1e5236' : '#2d753f';
+      const tipPine = timeOfDay === 'dusk' ? '#2e6e47' : '#4d9c4b';
+
+      const tiers = [
+        { y: -16, w: 42, h: 42, swayM: 0.35 },
+        { y: -42, w: 34, h: 38, swayM: 0.65 },
+        { y: -66, w: 25, h: 34, swayM: 1.0 }
+      ];
+
+      tiers.forEach((tier) => {
+        const sx = sway * tier.swayM;
+        ctx.fillStyle = darkPine;
+        ctx.beginPath();
+        ctx.moveTo(sx, (tier.y - tier.h) * s);
+        ctx.lineTo((tier.w) * s + sx * 0.4, tier.y * s);
+        ctx.lineTo((-tier.w) * s + sx * 0.4, tier.y * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sunlit left side
+        ctx.fillStyle = midPine;
+        ctx.beginPath();
+        ctx.moveTo(sx, (tier.y - tier.h) * s);
+        ctx.lineTo(0 + sx * 0.4, tier.y * s);
+        ctx.lineTo((-tier.w) * s + sx * 0.4, tier.y * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tip highlight
+        ctx.fillStyle = tipPine;
+        ctx.beginPath();
+        ctx.moveTo(sx, (tier.y - tier.h) * s);
+        ctx.lineTo(-tier.w * 0.35 * s + sx * 0.6, (tier.y - tier.h * 0.48) * s);
+        ctx.lineTo(-tier.w * 0.1 * s + sx * 0.6, (tier.y - tier.h * 0.48) * s);
+        ctx.closePath();
+        ctx.fill();
+      });
+
+      ctx.restore();
+    }
+
+    function drawButterflies(t, dt) {
+      for (const b of butterflies) {
+        b.x += b.vx * dt;
+        b.y += b.vy * dt + Math.sin(t * 2.5 + b.phase) * 0.35;
+        if (b.x < -20) b.x = width + 20;
+        if (b.x > width + 20) b.x = -20;
+        if (b.y < -20) b.y = height + 20;
+        if (b.y > height + 20) b.y = -20;
+
+        const flap = Math.abs(Math.sin(t * 10 + b.phase));
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.scale(b.scale, b.scale);
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.ellipse(-4 * flap, -2, 5 * flap + 1, 3.5, -0.4, 0, Math.PI * 2);
+        ctx.ellipse(4 * flap, -2, 5 * flap + 1, 3.5, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawSunbeams(theme) {
+      if (timeOfDay === 'dusk') return;
+      ctx.save();
+      ctx.fillStyle = theme.sunColor;
+      const beams = [0.12, 0.38, 0.68];
+      for (const frac of beams) {
+        const bx = width * frac;
+        ctx.beginPath();
+        ctx.moveTo(bx - 60, 0);
+        ctx.lineTo(bx + 110, 0);
+        ctx.lineTo(bx + 320, height);
+        ctx.lineTo(bx + 120, height);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawMotes(theme, t, dt) {
+      ctx.fillStyle = theme.moteColor;
+      for (const m of motes) {
+        m.x += m.speedX * dt;
+        m.y += m.speedY * dt + Math.sin(t + m.phase) * 0.25;
+        if (m.x > width + 10) m.x = -10;
+        if (m.y < -10) m.y = height + 10;
+        if (m.y > height + 10) m.y = -10;
+
+        const alpha = 0.45 + 0.45 * Math.sin(t * 2.2 + m.phase);
+        ctx.globalAlpha = timeOfDay === 'dusk' ? alpha : alpha * 0.65;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    let lastTime = performance.now();
+    function render(now) {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      const t = now / 1000;
+      const theme = themes[timeOfDay];
+
+      drawGround(theme);
+      drawPath(theme);
+      drawFerns(t);
+      drawGrass(t);
+      drawFlowers(t);
+
+      // Depth-sort rocks, signpost, lanterns, and trees by Y coordinate
+      const drawables = [];
+      for (const r of rocks) drawables.push({ y: r.y, fn: () => drawRock(r, theme) });
+      for (const l of lanterns) drawables.push({ y: l.y, fn: () => drawLantern(l, theme, t) });
+      drawables.push({ y: signpost.y, fn: () => drawSignpost(theme) });
+      for (const tr of trees) {
+        drawables.push({
+          y: tr.y,
+          fn: () => (tr.type === 'oak' ? drawOakTree(tr, theme, t) : drawPineTree(tr, theme, t))
+        });
+      }
+      drawables.sort((a, b) => a.y - b.y);
+      for (const d of drawables) d.fn();
+
+      drawButterflies(t, dt);
+      drawSunbeams(theme);
+
+      if (theme.ambientOverlay !== 'rgba(255, 250, 220, 0.0)') {
+        ctx.fillStyle = theme.ambientOverlay;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      drawMotes(theme, t, dt);
+
+      requestAnimationFrame(render);
+    }
+
+    // Controls
+    const btnDay = document.getElementById('btn-day');
+    const btnGolden = document.getElementById('btn-golden');
+    const btnDusk = document.getElementById('btn-dusk');
+    const btnRegen = document.getElementById('btn-regen');
+
+    function setActiveTime(mode, activeBtn) {
+      timeOfDay = mode;
+      [btnDay, btnGolden, btnDusk].forEach(b => b.classList.remove('active'));
+      activeBtn.classList.add('active');
+    }
+
+    btnDay.addEventListener('click', () => setActiveTime('day', btnDay));
+    btnGolden.addEventListener('click', () => setActiveTime('golden', btnGolden));
+    btnDusk.addEventListener('click', () => setActiveTime('dusk', btnDusk));
+    btnRegen.addEventListener('click', () => {
+      currentSeed = Math.floor(Math.random() * 1000000);
+      generateScene();
+    });
+
+    window.addEventListener('resize', resize);
+    resize();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
